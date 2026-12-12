@@ -38,5 +38,6 @@
     "glob": "14.0.4",
     "minimatch": "11.0.5",
     "prosemirror-view": "1.42.9"
-  }
+  },
+  "license": "MIT"
 }
