@@ -62,7 +62,14 @@ modules:
           type: string
           required: true
           description: Jira project key such as PLAT.
+  scheduledTrigger:
+    - key: review-reminders
+      function: review-reminders-fn
+      interval: day
   function:
+    - key: review-reminders-fn
+      handler: index.sendReviewReminders
+      timeoutSeconds: 900
     - key: resolver
       handler: index.handler
     - key: get-sunset-decisions-fn

@@ -25,8 +25,9 @@ Sunset never removes anything by itself. It prepares the decision and leaves it 
 
 ## Features
 
-- **Register a workaround** on any Jira issue with its reason, a prerequisite issue, the status that unblocks it, and a review date.
-- **Evidence check** reads the prerequisite's current status with the viewer's own Jira permissions. Evidence the viewer cannot read is shown as Unknown, not guessed.
+- **Register a workaround** on any Jira issue with its reason, a prerequisite issue, what unblocks it, and a review date. The trigger can be a status, a version being released, or a production deployment.
+- **Evidence check** reads the prerequisite's current state with the viewer's own Jira permissions. Evidence the viewer cannot read is shown as Unknown, not guessed.
+- **Review reminders** email the owner once when a review date arrives, only while they can still open the source issue.
 - **Review queue** with filters for Needs review, Watching and Retired.
 - **Retirement tasks** created in Jira with a generic summary, so a restricted issue's details never leak to a wider audience. Duplicate creation is prevented with an atomic storage claim.
 - **Sunset Guide**, a Rovo agent with read-only actions, answers "which workarounds can we retire in project X?" inside Jira. The same actions are exposed through Rovo MCP.
@@ -65,8 +66,9 @@ Open Sunset from the project sidebar or from an issue's Apps panel. See [docs/VE
 
 | Part | What it does |
 |---|---|
-| `src/index.ts` | Forge resolvers and Rovo actions. All Jira calls use `asUser`, so Sunset never sees more than the person using it. |
+| `src/index.ts` | Forge resolvers and Rovo actions. Everything shown to a person is read with `asUser`, so they never see more than Jira allows. Only the daily reminder runs as the app. |
 | `src/core.ts` | Decision model: states, evidence evaluation, review dates, retirement rules |
+| `src/reminders.ts` | Picks due decisions and sends each owner one email per review date |
 | `src/task-once.ts` | Creates a retirement task exactly once, using an atomic `FAIL_IF_EXISTS` storage claim |
 | `src/ui/` | React Custom UI, also built as the standalone public sample |
 | `manifest.yml` | Forge modules: project page, issue panel, Rovo agent, MCP actions |
@@ -75,14 +77,14 @@ Open Sunset from the project sidebar or from an issue's Apps panel. See [docs/VE
 ## Tests
 
 ```sh
-npm test               # unit tests: lifecycle, concurrency, uncertain-write recovery
+npm test               # unit tests: lifecycle, reminders, two-user access, uncertain-write recovery
 npm run build
 npm run test:browser   # Playwright against a production preview
 ```
 
 ## Status
 
-Sunset was built for Atlassian Codegeist 2026. It has been deployed and exercised end to end on a Jira test site, including the Rovo agent. Production distribution is still private. Status conditions are supported today; version and deployment conditions are planned. The honest list of what is and is not verified is in [docs/VERIFICATION.md](docs/VERIFICATION.md) and [RELEASE_GATES.md](RELEASE_GATES.md).
+Sunset was built for Atlassian Codegeist 2026. It has been deployed and exercised end to end on a Jira test site, including the Rovo agent. Production distribution is still private. Status conditions have been verified there. Version and deployment conditions and review reminders pass local tests and still need a run on a Jira site. The honest list of what is and is not verified is in [docs/VERIFICATION.md](docs/VERIFICATION.md) and [RELEASE_GATES.md](RELEASE_GATES.md).
 
 More: [PRIVACY.md](PRIVACY.md) · [SUPPORT.md](SUPPORT.md) · [DESIGN.md](DESIGN.md)
 

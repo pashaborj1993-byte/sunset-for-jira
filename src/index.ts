@@ -2,12 +2,15 @@ import Resolver from "@forge/resolver";
 import api, { route } from "@forge/api";
 import { kvs, WhereConditions } from "@forge/kvs";
 import { randomUUID } from "node:crypto";
+import { sendReminders } from "./reminders";
 import { createTaskOnce } from "./task-once";
 import {
   date,
   inspect,
   issueKey,
+  productionTarget,
   retirementDescription,
+  signal,
   text,
   validateDraft,
   type Decision,
@@ -55,13 +58,64 @@ async function canEdit(key: string) {
   if (!result.permissions?.EDIT_ISSUES?.havePermission)
     throw new Error("You need Edit issues permission on the source issue.");
 }
-async function observation(key: string): Promise<Observation> {
-  const item = await readIssue(key);
+/** Everything a prerequisite can be watched for: statuses, releases, production. */
+async function targets(projectId: string) {
+  const [types, versions] = await Promise.all([
+    jira(route`/rest/api/3/project/${projectId}/statuses`),
+    jira(route`/rest/api/3/project/${projectId}/versions`),
+  ]);
+  const statuses = new Map<string, { id: string; name: string }>(
+    types
+      .flatMap((t: any) => t.statuses)
+      .map((s: any) => [s.id, { id: s.id, name: s.name }] as const),
+  );
+  return [
+    ...statuses.values(),
+    ...versions
+      .filter((v: any) => !v.released && !v.archived)
+      .map((v: any) => ({
+        id: `version:${v.id}`,
+        name: `Version ${v.name} released`,
+      })),
+    productionTarget,
+  ] as { id: string; name: string }[];
+}
+async function targetMet(d: Decision): Promise<boolean> {
+  if (d.targetStatusId.startsWith("version:")) {
+    const version = await jira(
+      route`/rest/api/3/version/${d.targetStatusId.slice("version:".length)}`,
+    );
+    return version.released === true;
+  }
+  // JQL matches environment and state independently, so a staging success plus a
+  // failed production run would match. Require that no other state is present.
+  const jql = [
+    `issue = "${issueKey(d.conditionKey)}"`,
+    'deploymentEnvironmentType ~ "production"',
+    'deploymentState ~ "successful"',
+    ...[
+      "pending",
+      "in_progress",
+      "cancelled",
+      "failed",
+      "rolled_back",
+      "unknown",
+    ].map((state) => `deploymentState !~ "${state}"`),
+  ].join(" AND ");
+  const found = await jira(
+    route`/rest/api/3/search/jql?jql=${jql}&fields=key&maxResults=1`,
+  );
+  return found.issues.length > 0;
+}
+async function observation(d: Decision): Promise<Observation> {
+  const item = await readIssue(d.conditionKey);
+  const current = d.targetStatusId.includes(":")
+    ? signal(d, await targetMet(d))
+    : { status: item.fields.status.name, statusId: item.fields.status.id };
   return {
     key: item.key,
     summary: item.fields.summary,
-    status: item.fields.status.name,
-    statusId: item.fields.status.id,
+    ...current,
     checkedAt: new Date().toISOString(),
   };
 }
@@ -76,7 +130,7 @@ async function getDecision(id: string): Promise<Decision> {
 async function inspected(d: Decision) {
   let o: Observation | undefined;
   try {
-    o = await observation(d.conditionKey);
+    o = await observation(d);
   } catch {
     /* Inaccessible evidence must remain unknown. */
   }
@@ -88,21 +142,11 @@ async function inspected(d: Decision) {
 }
 resolver.define("lookup", async ({ payload }) => {
   const item = await readIssue(payload.key);
-  const project = await jira(
-    route`/rest/api/3/project/${item.fields.project.id}/statuses`,
-  );
-  const statuses = [
-    ...new Map<string, { id: string; name: string }>(
-      project
-        .flatMap((t: any) => t.statuses)
-        .map((s: any) => [s.id, { id: s.id, name: s.name }] as const),
-    ).values(),
-  ];
   return {
     key: item.key,
     summary: item.fields.summary,
     status: item.fields.status.name,
-    statuses,
+    statuses: await targets(item.fields.project.id),
   };
 });
 resolver.define("list", async ({ context }) => {
@@ -192,14 +236,11 @@ resolver.define("create", async ({ payload, context }) => {
   const draft = validateDraft(payload as Draft);
   await canEdit(draft.sourceKey);
   const prerequisite = await readIssue(draft.conditionKey);
-  const statuses = await jira(
-    route`/rest/api/3/project/${prerequisite.fields.project.id}/statuses`,
+  const target = (await targets(prerequisite.fields.project.id)).find(
+    (t) => t.id === draft.targetStatusId,
   );
-  const target = statuses
-    .flatMap((t: any) => t.statuses)
-    .find((s: any) => s.id === draft.targetStatusId);
   if (!target)
-    throw new Error("Choose a status belonging to the prerequisite project.");
+    throw new Error("Choose a target belonging to the prerequisite project.");
   const now = new Date().toISOString();
   const d: Decision = {
     ...draft,
@@ -265,7 +306,7 @@ resolver.define("createTask", async ({ payload, context }) => {
     throw new Error(
       "Task creation is pending or uncertain. Check Jira before attempting recovery.",
     );
-  const o = await observation(d.conditionKey);
+  const o = await observation(d);
   if (inspect(d, o).state !== "Condition met")
     throw new Error("The condition is no longer met. Refresh the evidence.");
   const source = await readIssue(d.sourceKey);
@@ -324,4 +365,57 @@ resolver.define("createTask", async ({ payload, context }) => {
       }),
   );
 });
+/** Daily, without a user: emails the owner only after Jira confirms their access. */
+export async function sendReviewReminders() {
+  const app = api.asApp();
+  const post = (path: ReturnType<typeof route>, body: unknown) =>
+    app.requestJira(path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  const result = await sendReminders(await allDecisions(), {
+    claim: async (key) => {
+      if (await kvs.get(key)) return false;
+      // An overlapping run loses this write and throws, so it cannot send too.
+      await kvs.set(
+        key,
+        { at: new Date().toISOString() },
+        { keyPolicy: "FAIL_IF_EXISTS" },
+      );
+      return true;
+    },
+    release: (key) => kvs.delete(key),
+    ownerCanRead: async (d) => {
+      const issue = await app.requestJira(
+        route`/rest/api/3/issue/${issueKey(d.sourceKey)}?fields=project`,
+      );
+      if (!issue.ok) return false;
+      const id = Number((await issue.json()).id);
+      const response = await post(route`/rest/api/3/permissions/check`, {
+        accountId: d.owner,
+        projectPermissions: [
+          { issues: [id], permissions: ["BROWSE_PROJECTS"] },
+        ],
+      });
+      if (!response.ok) return false;
+      const grants = (await response.json()).projectPermissions ?? [];
+      return grants.some(
+        (g: any) =>
+          g.permission === "BROWSE_PROJECTS" &&
+          g.issues?.some((granted: unknown) => Number(granted) === id),
+      );
+    },
+    send: async (d) =>
+      (
+        await post(route`/rest/api/3/issue/${issueKey(d.sourceKey)}/notify`, {
+          subject: `Sunset: a review date has arrived for ${d.sourceKey}`,
+          textBody: `A temporary workaround you registered on ${d.sourceKey} reached its review date (${d.reviewDate}). Open Sunset on that issue to check the current evidence, then extend it, create a retirement task, or record its retirement. Sunset has not changed anything.`,
+          to: { users: [{ accountId: d.owner }] },
+        })
+      ).ok,
+  });
+  // Counts only: issue keys and account IDs stay out of the logs.
+  console.log("Sunset review reminders", JSON.stringify(result));
+}
 export const handler = resolver.getDefinitions();

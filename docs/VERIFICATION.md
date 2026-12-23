@@ -15,13 +15,15 @@ npm run forge -- deploy
 npm run forge -- install
 ```
 
-Select your own developer account and a Jira test site. `forge register` replaces the placeholder app ID. Access Sunset from the project sidebar or the issue's Apps panel. Registration needs the source issue key, prerequisite key, actual target status, reason and review date. Prerequisites are checked on opening/refreshing the UI; there is no background monitor yet.
+Select your own developer account and a Jira test site. `forge register` replaces the placeholder app ID. Access Sunset from the project sidebar or the issue's Apps panel. Registration needs the source issue key, prerequisite key, actual target status, reason and review date. Prerequisites are checked on opening/refreshing the UI. A daily job emails owners about arrived review dates; it does not check prerequisites.
 
 ## Implementation boundaries
 
-- Status conditions only in this first slice. Version/deployment conditions, Teamwork Graph and Marketplace submission are not implemented.
+- Conditions can be an issue status, an unreleased version of the prerequisite's project, or a production deployment. Teamwork Graph and Marketplace submission are not implemented.
+- The production condition uses Jira's documented development JQL fields, which match environment and state independently. To avoid treating a staging success as a production one, Sunset requires a successful state, a production environment, and no other deployment state on the issue. An issue with an old failed deployment can therefore stay unconfirmed; the review date still brings it back. These fields do not cover Bamboo.
+- Review reminders run daily as the app, once per decision and review date. If Jira does not confirm the owner's access to the source issue, no email is sent. An email with an uncertain result is not retried.
 - Sunset Guide is a `rovo:agent` backed by the read-only `get-sunset-decisions` and `get-sunset-review-queue` actions. The same actions are exposed through `rovo:mcp`. Both agent actions were exercised live on the demo tenant; an external MCP client has not been exercised yet. The tools recheck source issue visibility with `asUser` before returning records.
-- All Jira access uses `asUser`; source visibility is checked before returning stored records, and Edit issues is checked before mutations. Evidence that cannot be read is Unknown.
+- All Jira access except the daily reminder uses `asUser`; source visibility is checked before returning stored records, and Edit issues is checked before mutations. Evidence that cannot be read is Unknown.
 - An atomic KVS `FAIL_IF_EXISTS` claim prevents concurrent task requests from creating duplicates. After an ambiguous Jira response the claim stays pending; it is never automatically retried. An administrator must find the task by label `sunset-<decision UUID>` and reconcile the `task:<UUID>` storage record. Never remove the claim without checking Jira.
 - Edit locks fail closed if the invocation terminates unexpectedly; an administrator can reconcile the `edit:<UUID>` key. Storage contains private, installation-scoped records; users with source edit access can update them.
 - Decision listing follows Forge KVS cursors so records beyond the first 100 are not silently omitted. It still scans all installation records and refreshes visible prerequisites per record; a source-key index and page-by-page UI are needed before larger deployments.
@@ -31,12 +33,14 @@ Select your own developer account and a Jira test site. `forge register` replace
 
 ## Verification still needed
 
+Version and deployment conditions and review reminders have not run on a Jira site yet. Check there that the app can look up another user's issue access, that the email arrives, and that the deployment query matches a real production deployment.
+
 Exercise source/prerequisite permission differences, required fields in other Jira projects, and task creation as two users. Test a reopened prerequisite before retirement, ambiguous Jira task responses, the MCP transport, and a real team pilot. This synthetic tenant run does not establish product demand or general compatibility.
 
 ## Local verification results
 
 - TypeScript and Vite production build pass.
-- 12 core tests pass, including concurrent requests, uncertain remote-write recovery behavior, and retired evidence display.
+- 20 unit tests pass, including concurrent requests, uncertain remote-write recovery, reminders, and retired evidence display. Five of them run the real resolvers against a simulated Jira with two users: the limited user cannot list, read or change a workaround on a restricted issue, and a restricted prerequisite shows Unknown. This does not replace the live two-user test.
 - Four production-browser tests pass in Edge: complete lifecycle/persistence, registration/filtering, desktop and mobile layout without horizontal overflow.
 - Production dependency audit reports zero known vulnerabilities after the pinned transitive patches. The full development tree still reports 33 advisories, including 10 high, primarily in the Forge CLI toolchain; review those before distributing development tooling. No forced SDK downgrades were applied.
 - Authenticated Forge lint passes with no issues. Development deployment succeeds and is reported eligible for Runs on Atlassian. On the live tenant, PLAT-33510 registered a temporary workaround waiting for PLAT-33511. Sunset showed To Do, then Done after a manual refresh; created verification task PLAT-33512; saved an extension and a synthetic retirement note; and persisted the decision, task reference, evidence, and history across reloads. A missing observation argument in the Forge resolver and retired evidence display were found during this run, fixed, and redeployed.

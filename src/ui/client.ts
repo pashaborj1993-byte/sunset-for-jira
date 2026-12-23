@@ -1,6 +1,8 @@
 import type { Decision, Draft, Inspected, Observation } from "../core";
 import {
   inspect,
+  productionTarget,
+  signal,
   retirementDescription,
   validateDraft,
   date,
@@ -59,8 +61,8 @@ function seed(): Decision[] {
         "Keep the limit until the streaming export implementation is complete.",
       owner: "Sam Rivera",
       conditionKey: "DATA-41",
-      targetStatus: "Done",
-      targetStatusId: "done",
+      targetStatus: "Version 4.2 released",
+      targetStatusId: "version:42",
       reviewDate: future(),
       createdAt: now(),
       history: [],
@@ -103,16 +105,19 @@ export async function call<T = any>(
     return undefined as T;
   }
   const state = read();
+  const isMet = (d: Decision) =>
+    state.completed && d.conditionKey === "SDK-92";
   const observe = (d: Decision): Observation => ({
     key: d.conditionKey,
     summary:
       d.conditionKey === "SDK-92"
         ? "Preserve retry tokens in the payment SDK"
         : "Complete the prerequisite implementation",
-    status:
-      state.completed && d.conditionKey === "SDK-92" ? "Done" : "In progress",
-    statusId:
-      state.completed && d.conditionKey === "SDK-92" ? "done" : "progress",
+    ...(d.targetStatusId.includes(":")
+      ? signal(d, isMet(d))
+      : isMet(d)
+        ? { status: "Done", statusId: "done" }
+        : { status: "In progress", statusId: "progress" }),
     checkedAt: now(),
   });
   const view = (d: Decision): Inspected =>
@@ -132,6 +137,8 @@ export async function call<T = any>(
       statuses: [
         { id: "progress", name: "In progress" },
         { id: "done", name: "Done" },
+        { id: "version:42", name: "Version 4.2 released" },
+        productionTarget,
       ],
     } as T;
   if (name === "simulate") {

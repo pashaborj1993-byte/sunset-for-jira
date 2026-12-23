@@ -21,6 +21,7 @@ export type Decision = {
   owner: string;
   conditionKey: string;
   targetStatus: string;
+  /** A Jira status ID, `version:<id>`, or `deployment:production`. */
   targetStatusId: string;
   reviewDate: string;
   createdAt: string;
@@ -75,9 +76,27 @@ export function validateDraft(input: Draft): Draft {
     conditionKey,
     title: text(input.title, "Workaround", 180),
     reason: text(input.reason, "Reason", 2000),
-    targetStatus: text(input.targetStatus, "Target status", 80),
-    targetStatusId: text(input.targetStatusId, "Target status ID", 80),
+    targetStatus: text(input.targetStatus, "Target", 300),
+    targetStatusId: text(input.targetStatusId, "Target ID", 80),
     reviewDate: date(input.reviewDate),
+  };
+}
+export const productionTarget = {
+  id: "deployment:production",
+  name: "Deployed to production",
+};
+/** Expresses a release or deployment check in the same shape as a Jira status. */
+export function signal(
+  target: Pick<Decision, "targetStatus" | "targetStatusId">,
+  met: boolean,
+): Pick<Observation, "status" | "statusId"> {
+  if (met)
+    return { status: target.targetStatus, statusId: target.targetStatusId };
+  return {
+    status: target.targetStatusId.startsWith("version:")
+      ? "Not released yet"
+      : "No confirmed production deployment",
+    statusId: "pending",
   };
 }
 export function inspect(
@@ -110,7 +129,7 @@ export function inspect(
       decision,
       observation,
       state: "Condition met",
-      explanation: `${observation.key} reached ${observation.status}. Review whether the workaround can be removed.`,
+      explanation: `${observation.key} reached its target: ${observation.status}. Review whether the workaround can be removed.`,
     };
   if (decision.reviewDate <= now.toISOString().slice(0, 10))
     return {
@@ -118,13 +137,13 @@ export function inspect(
       observation,
       state: "Review due",
       explanation:
-        "The review date has arrived. The prerequisite has not reached its target status.",
+        "The review date has arrived. The prerequisite has not reached its target.",
     };
   return {
     decision,
     observation,
     state: "Watching",
-    explanation: `Waiting for ${observation.key} to reach ${decision.targetStatus}.`,
+    explanation: `Waiting on ${observation.key}. Target: ${decision.targetStatus}.`,
   };
 }
 export function retirementDescription(d: Decision, _o: Observation): string {

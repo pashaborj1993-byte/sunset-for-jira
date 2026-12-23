@@ -52,6 +52,11 @@ function pretty(value: string) {
     year: "numeric",
   });
 }
+const targetGroups: [string, (id: string) => boolean][] = [
+  ["Issue status", (id) => !id.includes(":")],
+  ["Release", (id) => id.startsWith("version:")],
+  ["Deployment", (id) => id.startsWith("deployment:")],
+];
 const emptyDraft: Draft = {
   sourceKey: "",
   title: "",
@@ -326,8 +331,8 @@ function App() {
                   </button>
                 </div>
                 <p className="muted">
-                  Make “for now” explicit. Choose the issue and status that
-                  should bring this back for review.
+                  Make “for now” explicit. Choose the issue and the
+                  status, release or deployment that should bring this back for review.
                 </p>
                 <div className="form-grid">
                   <label>
@@ -411,7 +416,7 @@ function App() {
                         })
                       }
                     >
-                      Load statuses
+                      Load targets
                     </button>
                   </div>
                 </label>
@@ -433,19 +438,23 @@ function App() {
                   >
                     <option value="">
                       {statuses.length
-                        ? "Choose status"
-                        : "Load prerequisite statuses first"}
+                        ? "Choose a target"
+                        : "Load prerequisite targets first"}
                     </option>
-                    {statuses.map((s) => (
-                      <option key={s.id} value={s.id}>
-                        {s.name}
-                      </option>
+                    {targetGroups.map(([label, matches]) => (
+                      <optgroup key={label} label={label}>
+                        {statuses.filter((s) => matches(s.id)).map((s) => (
+                          <option key={s.id} value={s.id}>
+                            {s.name}
+                          </option>
+                        ))}
+                      </optgroup>
                     ))}
                   </select>
                 </label>
                 <p className="form-help">
-                  The registering user is recorded as the owner. Source issue
-                  edit access is required in Jira.
+                  You are recorded as the owner and get one email when the review
+                  date arrives. Source issue edit access is required in Jira.
                 </p>
                 <button
                   className="primary"
@@ -749,7 +758,7 @@ function App() {
           <span>
             {demo
               ? "Sample mode · no Jira connection"
-              : "Evidence refreshed on demand · no background monitoring"}
+              : "Evidence refreshed on demand · owners emailed when a review is due"}
           </span>
         </footer>
       </main>

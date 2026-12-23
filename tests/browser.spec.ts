@@ -65,8 +65,8 @@ test("register and filter a workaround", async ({ page }) => {
     .getByLabel("Why does it exist?")
     .fill("Queue automation is still being rebuilt.");
   await page.getByLabel(/^Prerequisite issue/).fill("PAY-201");
-  await page.getByRole("button", { name: "Load statuses" }).click();
-  await page.getByLabel("Bring this back").selectOption("done");
+  await page.getByRole("button", { name: "Load targets" }).click();
+  await page.getByLabel("Bring this back").selectOption("version:42");
   await page
     .getByRole("button", { name: "Register workaround", exact: true })
     .click();
@@ -75,6 +75,7 @@ test("register and filter a workaround", async ({ page }) => {
       .getByRole("heading", { name: "Keep a manual retry queue", exact: true })
       .last(),
   ).toBeVisible();
+  await expect(page.getByText("Waiting on PAY-201. Target: Version 4.2 released.")).toBeVisible();
   await page.getByRole("searchbox").fill("PAY-200");
   await expect(page.locator(".queue-item")).toHaveCount(1);
 });
